@@ -216,12 +216,12 @@ function leerTabla(filas){
 }
 /* Reporte mensual en cuadrícula: periodo, fila de días 1..31 y bloque por persona */
 function leerCuadricula(filas){
-  var a=null,dias=null,act=null,c=[];
+  var a=null,dias=null,act=null,c=[],pers=[];
   filas.forEach(function(r){
     var t=r.join(' '),m=t.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})\s*(?:~|a|al|-|to)\s*/i);
     if(m&&!a)a={a:+m[1],m:+m[2],d:+m[3]};
     var nums=r.filter(function(v){return /^\d{1,2}$/.test(String(v).trim());}).length;
-    if(a&&!dias&&nums>=5&&r.filter(function(v){return String(v).trim();}).length===nums){
+    if(a&&!dias&&nums&&r.filter(function(v){return String(v).trim();}).length===nums&&Number(r.filter(function(v){return String(v).trim();})[0])===a.d){
       dias={};var mes=a.m,an=a.a,ant=0;
       r.forEach(function(v,j){v=String(v).trim();if(!v)return;v=+v;if(v<ant){mes++;if(mes>12){mes=1;an++;}}ant=v;dias[j]={a:an,x:mes,y:v,orden:'amd'};});return;
     }
@@ -229,11 +229,11 @@ function leerCuadricula(filas){
     var ll=r.map(function(v){return String(v).trim();}).filter(Boolean),ii=ll.findIndex(function(v){return /^(id|no|num|numero)\s*\.?\s*:/.test(norm(v));});
     if(ii>=0){
       var val=function(k){var s=ll[k].split(':').slice(1).join(':').trim();return s||ll[k+1]||'';},nn=ll.findIndex(function(v){return /^(nombre|name)\s*:/.test(norm(v));});
-      act={id:idN(val(ii)),nombre:nn<0?'':val(nn)};return;
+      act={id:idN(val(ii)),nombre:(nn<0?'':val(nn)).replace(/\s+/g,' ')};if(act.id)pers.push(act);return;
     }
     if(act)r.forEach(function(v,j){if(dias[j])(String(v).match(/\d{1,2}:\d\d/g)||[]).forEach(function(h){c.push({id:act.id,nombre:act.nombre,f:dias[j],hora:horaN(h)});});});
   });
-  return armar(c);
+  var out=armar(c);out.personas=pers;if(a)out.desde=a.a+'-'+p2(a.m)+'-'+p2(a.d);return out;
 }
 function decodificar(buf){
   var u=new Uint8Array(buf);
@@ -490,7 +490,7 @@ function verAdmin(){
   est.semana=est.semana||lunes(t.fecha);est.mes=est.mes||t.fecha.slice(0,7);
   app.innerHTML='<nav class="tabs">'+TABS.map(function(x){return'<button data-tab="'+x[0]+'" aria-current="'+(x[0]===est.tab)+'">'+x[1]+'</button>';}).join('')+'</nav><div id="ma"></div><div id="v"></div>';
   app.querySelectorAll('[data-tab]').forEach(function(b){b.onclick=function(){est.tab=b.dataset.tab;verAdmin();};});
-  if(est.tab==='reloj')return verReloj();
+  if(est.tab==='reloj'){turno++;return verReloj();}
   var m=est.tab==='mes'?est.mes:null;
   cargar(m?m+'-01':est.semana,m?finMes(m):mas(est.semana,6));
 }
@@ -564,19 +564,35 @@ function verForaneos(){
 }
 function verReloj(){
   var regs=[];
-  $('#v').innerHTML='<h1>Subir archivo del reloj</h1><p class="nota">El que bajas en la memoria USB o desde la página del reloj. Puedes subir el mismo archivo dos veces, las checadas no se duplican.</p><form id="fr" style="max-width:440px"><label>Reloj de la sucursal<select name="s" required><option value="">Elige una</option><option>Matriz</option><option>Jacarandas</option></select></label><label>Archivo<input type="file" name="a" required></label><div id="pr"></div><button class="b p" id="gi" disabled>Guardar checadas</button></form>';
+  $('#v').innerHTML='<h1>Subir archivo del reloj</h1><p class="nota">El que termina en <b>report.xls</b> en la memoria USB. El de nombre AttSetting solo trae la configuración y no se sube. Puedes subir el mismo archivo dos veces, las checadas no se duplican.</p><form id="fr" style="max-width:440px"><label>Reloj de la sucursal<select name="s" required><option value="">Elige una</option><option>Matriz</option><option>Jacarandas</option></select></label><label>Archivo<input type="file" name="a" required></label><div id="pr"></div><div id="ps"></div><button class="b p" id="gi" disabled>Guardar checadas</button></form>';
   var f=$('#fr');
   f.a.onchange=async function(){
-    regs=[];$('#gi').disabled=true;var a=f.a.files[0];if(!a)return;
+    regs=[];$('#ps').innerHTML='';$('#gi').disabled=true;var a=f.a.files[0];if(!a)return;
     try{
       regs=leerArchivo(await a.arrayBuffer(),a.name);
-      if(!regs.length)return aviso('#pr','No pude reconocer las checadas en este archivo. Compártelo en el chat con Claude para adaptar la app a tu reloj.','mal');
+      if(!regs.length)return aviso('#pr','Este archivo no trae checadas. En la memoria busca el que termina en report.xls. Si es ese, compártelo en el chat con Claude.','mal');
       var fs=regs.map(function(r){return r.fecha;}).sort(),ids={};regs.forEach(function(r){ids[r.id]=1;});
       aviso('#pr',regs.length+' checadas de '+Object.keys(ids).length+' personas, del '+corta(fs[0])+' al '+corta(fs[fs.length-1])+' '+fs[fs.length-1].slice(0,4)+'. Revisa que las fechas sean correctas antes de guardar.','bien');$('#gi').disabled=false;
+      var sin=(regs.personas||[]).filter(function(q){return!ids[q.id];});
+      if(sin.length)$('#ps').innerHTML='<label><input type="checkbox" id="cs">Incluir también a quienes no checaron ningún día: '+esc(sin.map(function(q){return q.nombre||'ID '+q.id;}).join(', '))+'. Márcalo solo si siguen trabajando, porque se les contarán faltas.</label>';
     }catch(e){aviso('#pr',e.message,'mal');}
   };
   f.onsubmit=async function(e){e.preventDefault();await ocupado($('#gi'),async function(){
-    try{var r=await api('importar',{registros:regs,sucursal:f.s.value});aviso('#pr',r.nuevas+' checadas nuevas guardadas y '+r.repetidas+' ya estaban.'+(r.altas?' Hay '+r.altas+' personas nuevas, revisa sus nombres en Personal.':''),'bien');}
+    try{
+      var suc=f.s.value,pre=suc==='Matriz'?'MAT-':'JAC-',con={},t=ahoraMx().fecha,ya={},alt=0,min1=regs.desde||regs.map(function(q){return q.fecha;}).sort()[0];
+      regs.forEach(function(q){con[q.id]=q.nombre;});
+      (await api('datos',{desde:t,hasta:t})).empleados.forEach(function(q){ya[q.Clave]=q;});
+      var primera=!Object.keys(ya).some(function(k){return ya[k].Tipo==='Reloj'&&ya[k].Sucursal===suc;}),lista=[];
+      // En la primera carga todos cuentan desde el inicio del archivo; después, desde su primera checada.
+      if(primera)Object.keys(con).forEach(function(i){lista.push({id:i,nombre:con[i]});});
+      if($('#cs')&&$('#cs').checked)regs.personas.forEach(function(q){if(!(q.id in con))lista.push(q);});
+      lista=lista.filter(function(q){return!ya[pre+q.id];});
+      for(var n=0;n<lista.length;n++){
+        aviso('#pr','Agregando personal, '+(n+1)+' de '+lista.length+'. No cierres la página.');
+        await api('empleado',{empleado:{Nombre:lista[n].nombre||'Sin nombre (ID '+lista[n].id+')',Tipo:'Reloj',Sucursal:suc,'ID reloj':lista[n].id,'Fecha de alta':min1,Activo:'Si'}});alt++;
+      }
+      aviso('#pr','Guardando checadas.');
+      var r=await api('importar',{registros:regs,sucursal:suc});r.altas+=alt;$('#ps').innerHTML='';aviso('#pr',r.nuevas+' checadas nuevas guardadas y '+r.repetidas+' ya estaban.'+(r.altas?' Hay '+r.altas+' personas nuevas, revisa sus nombres en Personal.':''),'bien');}
     catch(x){aviso('#pr',x.message,'mal');}
   });};
 }
